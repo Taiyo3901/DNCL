@@ -58,20 +58,18 @@
     const outputEl = document.getElementById('output');
     const sharedCodeBgEl = document.getElementById('shared_code_bg');
 
-    // ★★★ ここからが修正点 ★★★
-    let updateInterval; // 自動更新タイマーのIDを保存する変数
+    let updateInterval;
+    // ★重要：送信中および送信直後の上書きを防ぐフラグ
+    let isSubmitting = false;
 
-    // 自動更新を開始する関数
     function startFetching() {
-        // 既に実行中のタイマーがあれば何もしない
         if (updateInterval) return;
         updateInterval = setInterval(fetchUpdates, 2000);
     }
 
-    // 自動更新を停止する関数
     function stopFetching() {
         clearInterval(updateInterval);
-        updateInterval = null; // タイマーIDをクリア
+        updateInterval = null;
     }
 
     function fetchUpdates() {
@@ -81,55 +79,67 @@
           problemEl.textContent = data.problem;
           sharedCodeBgEl.textContent = data.teacher_code || "";
           
-          // 自分が入力中でない場合のみ、コードを更新する
-          if (document.activeElement !== studentCodeEl) {
-            studentCodeEl.value = data.students[user]?.code || '';
+          // ★修正点：送信中でなく、かつフォーカスされていない時だけ更新を許可
+          if (!isSubmitting && document.activeElement !== studentCodeEl) {
+            const serverCode = data.students[user]?.code || '';
+            if (studentCodeEl.value !== serverCode) {
+                studentCodeEl.value = serverCode;
+            }
           }
         });
     }
 
     function submitCode() {
-        stopFetching(); // 提出前に自動更新を停止
+        const currentCode = studentCodeEl.value; // 送信時のコードを保持
+        isSubmitting = true; // ロック開始
+        
         fetch('/api/update/', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ type: 'submit', user: user, code: studentCodeEl.value })
-        }).finally(() => {
-            fetchUpdates(); // 提出直後に手動で1回更新
-            startFetching(); // 自動更新を再開
+            body: JSON.stringify({ type: 'submit', user: user, code: currentCode })
+        })
+        .then(() => {
+            // 送信成功時、改めて手元の値をセット（サーバー反映ラグ対策）
+            studentCodeEl.value = currentCode;
+            // サーバー側のDB更新が確実に行われるまで2秒待ってからロック解除
+            setTimeout(() => { isSubmitting = false; }, 2000);
+        })
+        .catch(() => {
+            isSubmitting = false;
         });
     }
 
     function execute() {
-        stopFetching(); // 実行前に自動更新を停止
+        // 実行中は入力が上書きされないようにする
+        const currentCode = studentCodeEl.value;
+        isSubmitting = true; 
+
         outputEl.textContent = '実行中...';
         fetch('/api/execute/', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ code: studentCodeEl.value })
+            body: JSON.stringify({ code: currentCode })
         })
         .then(response => response.json())
         .then(data => {
-            outputEl.textContent = data.output + data.error;
+            outputEl.textContent = data.output + (data.error || "");
         })
         .catch(error => {
             outputEl.textContent = '実行リクエストに失敗しました。';
         })
         .finally(() => {
-            startFetching(); // 実行後に自動更新を再開
+            // 実行が終わっても、少しの間は上書きを禁止（サーバー保存への反映待ち）
+            setTimeout(() => { isSubmitting = false; }, 2000);
         });
     }
     
-    // 背景と入力欄のスクロールを同期させる
     studentCodeEl.addEventListener('scroll', () => {
         sharedCodeBgEl.scrollTop = studentCodeEl.scrollTop;
         sharedCodeBgEl.scrollLeft = studentCodeEl.scrollLeft;
     });
 
-    // ページの読み込み時に初回更新と自動更新を開始
     fetchUpdates();
     startFetching();
-    // ★★★ ここまでが修正点 ★★★
   </script>
 </body>
 </html>
