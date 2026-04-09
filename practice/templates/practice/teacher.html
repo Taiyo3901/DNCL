@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>教師画面</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f4f7f6; margin: 0; padding: 1.5rem; color: #333; display: flex; flex-direction: column; height: 100vh; box-sizing: border-box; }
+    h1, h2 { color: #2c3e50; margin-top: 0; margin-bottom: 1rem; }
+    h1 { flex-shrink: 0; font-size: 1.8em; } h2 { font-size: 1.2em; }
+    .main-container { display: flex; flex-grow: 1; gap: 1.5rem; overflow: hidden; }
+    .left-panel { flex-basis: 50%; display: flex; flex-direction: column; gap: 1.5rem; }
+    .right-panel { flex-basis: 50%; display: flex; flex-direction: column; }
+    .card { background: white; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); padding: 1.5rem; display: flex; flex-direction: column; overflow: hidden; }
+    .card-problem, .card-shared-code { flex: 1; }
+    .right-panel .card { flex-grow: 1; }
+    textarea { box-sizing: border-box; width: 100%; padding: 0.8rem; font-size: 0.95rem; font-family: "SF Mono", "Consolas", monospace; border: 1px solid #ccc; border-radius: 4px; margin-bottom: 1rem; flex-grow: 1; resize: vertical; }
+    button, a.button-link { font-size: 0.9rem; border-radius: 5px; cursor: pointer; text-decoration: none; display: inline-block; text-align: center; border: none; padding: 0.6rem 1rem; }
+    .primary-btn { background: #3498db; color: white; } .primary-btn:hover { background: #2980b9; }
+    .secondary-btn { background: #1abc9c; color: white; } .secondary-btn:hover { background: #16a085; }
+    #students_codes { overflow-y: auto; flex-grow: 1; }
+    .user-code { margin-bottom: 0.8rem; padding: 0.8rem; border: 1px solid #ddd; border-left: 5px solid #2ecc71; border-radius: 4px; background: #fff; display: flex; flex-direction: column; height: 100px; }
+    .user-code-header { flex-shrink: 0; display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; }
+    .username { font-weight: bold; color: #27ae60; font-size: 1.1em; }
+    pre { background: #f4f4f4; padding: 0.8rem; white-space: pre-wrap; word-wrap: break-word; margin: 0; font-family: "SF Mono", "Consolas", monospace; font-size: 0.9rem; border-radius: 4px; flex-grow: 1; overflow-y: auto; min-height: 0; }
+    .controls-bar { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: 1rem; align-items: center; }
+    .search-bar { flex-grow: 1; padding: 0.6rem; border: 1px solid #ccc; border-radius: 4px; min-width: 150px;}
+    #label-selector { padding: 0.6rem; border-radius: 4px; border: 1px solid #ccc; }
+    /* ★★★ ここからが修正点 (1/1) ★★★ */
+    .info-card { background: #eaf5fd; border-left: 5px solid #3498db; padding: 1rem 1.5rem; margin-bottom: 1.5rem; border-radius: 8px; }
+    .info-card p { margin: 0; font-size: 1.1em; }
+    .info-card strong { font-size: 1.3em; color: #2980b9; user-select: all; } /* IPアドレスを選択しやすくする */
+    /* ★★★ ここまでが修正点 (1/1) ★★★ */
+  </style>
+</head>
+<body>
+  <h1></h1>
+
+  <div class="info-card">
+    <p>IPアドレス: <strong>{{ ip_address }}</strong></p>
+  </div>
+  <div class="main-container">
+    <div class="left-panel">
+      <div class="card card-problem">
+        <h2>問題</h2>
+        <textarea id="problem" placeholder="例：「こんにちは」と表示する"></textarea>
+        <button onclick="sendProblem()" class="primary-btn">出題する</button>
+      </div>
+      <div class="card card-shared-code">
+        <h2>コード共有</h2>
+        <textarea id="teacher_code" placeholder=""></textarea>
+        <button onclick="shareCode()" class="primary-btn">共有する</button>
+      </div>
+    </div>
+    <div class="right-panel">
+      <div class="card">
+        <h2>生徒の提出状況</h2>
+        <div class="controls-bar">
+          <input type="text" id="search-submissions" class="search-bar" onkeyup="filterSubmissions()" placeholder="ユーザー名で検索...">
+          <select id="label-selector" onchange="filterSubmissions()">
+            <option value="">すべてのラベル</option>
+          </select>
+          <button onclick="exportByLabel()" class="secondary-btn">ZIP化</button>
+        </div>
+        <div id="students_codes">生徒からの提出がまだありません。</div>
+      </div>
+      <div class="card" style="flex-grow: 0; margin-top: 1.5rem;">
+        <a href="{% url 'register_page' %}" class="button-link primary-btn" style="width: 100%; box-sizing: border-box;">生徒アカウントを管理する</a>
+      </div>
+    </div>
+  </div>
+  <script>
+    // JavaScript部分は変更ありません
+    const problemTextarea = document.getElementById("problem");
+    const teacherCodeTextarea = document.getElementById("teacher_code");
+    const studentsCodesDiv = document.getElementById("students_codes");
+    const labelSelector = document.getElementById("label-selector");
+    
+    function fetchUpdates() {
+      fetch('/api/updates/').then(res => res.json()).then(data => {
+        if (document.activeElement !== problemTextarea) {
+            problemTextarea.value = data.problem;
+        }
+        if (document.activeElement !== teacherCodeTextarea) {
+            teacherCodeTextarea.value = data.teacher_code;
+        }
+        
+        const students = data.students;
+        const labels = new Set();
+        
+        if (Object.keys(students).length > 0) {
+            if (!studentsCodesDiv.querySelector('.user-code')) {
+                studentsCodesDiv.innerHTML = '';
+            }
+        } else {
+            studentsCodesDiv.innerHTML = '生徒からの提出がまだありません。';
+        }
+
+        const activeUsernames = new Set(Object.keys(students));
+        document.querySelectorAll('.user-code').forEach(card => {
+            if (!activeUsernames.has(card.dataset.username)) card.remove();
+        });
+
+        Object.entries(students).forEach(([user, info]) => {
+          labels.add(info.label);
+          let userBox = document.querySelector(`.user-code[data-username="${user}"]`);
+          const codeHTML = `<pre>${escapeHTML(info.code)}</pre>`;
+          if (!userBox) {
+            userBox = document.createElement('div');
+            userBox.className = 'user-code';
+            userBox.dataset.username = user;
+            userBox.dataset.label = info.label;
+            userBox.innerHTML = `
+              <div class="user-code-header">
+                <div class="username">${user} (${info.label})</div>
+                <a href="/api/export_student/${user}/" download="${user}.py" class="button-link secondary-btn" style="font-size:0.8rem; padding:0.2rem 0.5rem;">.pyを保存</a>
+              </div>${codeHTML}`;
+            studentsCodesDiv.appendChild(userBox);
+          } else {
+            const currentPre = userBox.querySelector('pre');
+            if(currentPre.innerHTML !== codeHTML) currentPre.innerHTML = codeHTML;
+          }
+        });
+
+        updateLabelSelector(Array.from(labels).sort());
+        filterSubmissions();
+      });
+    }
+    
+    function updateLabelSelector(newLabels) {
+      const currentSelected = labelSelector.value;
+      const currentOptions = Array.from(labelSelector.options).map(o => o.value).slice(1);
+      if (JSON.stringify(currentOptions) === JSON.stringify(newLabels)) return;
+      labelSelector.innerHTML = '<option value="">すべてのラベル</option>';
+      newLabels.forEach(label => {
+        const option = document.createElement('option');
+        option.value = label; option.textContent = label;
+        labelSelector.appendChild(option);
+      });
+      labelSelector.value = currentSelected;
+    }
+    
+    function filterSubmissions() {
+      const keyword = document.getElementById('search-submissions').value.toLowerCase();
+      const selectedLabel = labelSelector.value;
+      document.querySelectorAll('.user-code').forEach(card => {
+        const username = card.dataset.username.toLowerCase();
+        const label = card.dataset.label;
+        const keywordMatch = username.includes(keyword);
+        const labelMatch = (selectedLabel === '' || label === selectedLabel);
+        card.style.display = (keywordMatch && labelMatch) ? 'block' : 'none';
+      });
+    }
+    
+    function exportByLabel() {
+      const label = labelSelector.value;
+      if (label) {
+        const link = document.createElement('a');
+        link.href = `/api/export_label/?label=${encodeURIComponent(label)}`;
+        link.download = `${label}_submissions.zip`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      } else {
+        alert('エクスポートするラベルを選択してください。');
+      }
+    }
+
+    function sendProblem() { fetch('/api/update/', { method: 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ type: "problem", content: problemTextarea.value }) }); }
+    function shareCode() { fetch('/api/update/', { method: 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ type: "submit", user: "teacher", code: teacherCodeTextarea.value }) }); }
+    function escapeHTML(str) { if(typeof str !== 'string') return ''; return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;'); }
+    
+    setInterval(fetchUpdates, 2000);
+    fetchUpdates();
+  </script>
+</body>
+</html>
